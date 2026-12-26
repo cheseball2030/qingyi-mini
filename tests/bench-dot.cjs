@@ -53,7 +53,6 @@ async function measure(cdp) {
     await popup.goto(worker.url().replace('background.js','popup.html'));
     await popup.locator('#setup').waitFor({timeout:5000});
     const id = await popup.evaluate(async () => {
-      await chrome.storage.session.set({dsKey:'sk-test-only'});
       return (await chrome.tabs.query({active:true,currentWindow:true}))[0].id;
     });
     const cdp = await ctx.newCDPSession(page);

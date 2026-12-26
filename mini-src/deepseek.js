@@ -3,6 +3,42 @@
   // This file runs only in the extension worker. The service URL, model list
   // and messages are never supplied by page scripts.
   const endpoint = 'https://api.deepseek.com/chat/completions';
+  // Extension-origin IndexedDB is separate from the page-facing preferences.
+  // Keep the non-extractable CryptoKey and its ciphertext in one atomic record.
+  // This does not protect against someone who controls the browser profile.
+  async function record(operation,value){
+    const db=await new Promise((resolve,reject)=>{
+      const request=indexedDB.open('qingyi',1);
+      request.onupgradeneeded=()=>request.result.createObjectStore('keys');
+      request.onsuccess=()=>resolve(request.result);
+      request.onerror=()=>reject(request.error);
+    });
+    try{
+      return await new Promise((resolve,reject)=>{
+        const write=operation==='put'||operation==='delete';
+        const tx=db.transaction('keys',write?'readwrite':'readonly',{durability:write?'strict':'default'});
+        const store=tx.objectStore('keys');
+        const req=operation==='put'?store.put(value,1):store[operation](1);
+        tx.oncomplete=()=>resolve(req.result);
+        tx.onabort=()=>reject(tx.error);
+      });
+    }finally{db.close()}
+  }
+  async function saveKey(text){
+    if(typeof text!=='string'||!/^sk-[A-Za-z0-9_-]{8,245}$/.test(text)) throw Error();
+    const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const data=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(text));
+    await record('put',{key,iv,data});
+  }
+  async function readKey(){
+    const saved=await record('get');
+    if(!saved) return '';
+    const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:saved.iv},saved.key,saved.data);
+    return new TextDecoder().decode(bytes);
+  }
+  const hasKey=async()=>!!await record('count');
+  const clearKey=()=>record('delete');
   const errors = {
     400:'请求格式有误，请缩短原文后再试。', 401:'DeepSeek 密钥无效，请重新填写。',
     402:'DeepSeek API 余额不足。', 403:'DeepSeek 拒绝了本次请求。', 422:'参数不受支持，请检查模型设置。',
@@ -32,9 +68,10 @@
         texts.some(t=>typeof t!=='string'||!t.trim()||t.length>3200) || texts.join('').length>4200 ||
         !Object.hasOwn(QY.languages,target) || !(source==='auto'||Object.hasOwn(QY.languages,source)) ||
         !['page','selection'].includes(kind)) return {error:'输入内容不合适，请缩短选区再试。'};
-    const [{dsKey},{preferences}]=await Promise.all([
-      chrome.storage.session.get('dsKey'),chrome.storage.local.get('preferences')
+    const [dsKey,{preferences}]=await Promise.all([
+      readKey().catch(()=>null),chrome.storage.local.get('preferences')
     ]);
+    if(dsKey===null) return {error:'无法读取本机密钥，请在 API 设置中重新保存。'};
     if (!dsKey) return {error:'请先点击青译图标，填写 DeepSeek API Key。'};
     if (model !== QY.settings(preferences).model) return {error:'模型已改变，请重新翻译。'};
     const direction = source==='auto' ? '逐条识别源语言，处理任意语种及混合语言' : '原文以'+QY.languages[source]+'为主';
@@ -69,5 +106,5 @@
       return {error:'无法连接 DeepSeek，请检查网络。'};
     }
   }
-  globalThis.DeepSeek = {translate};
+  globalThis.DeepSeek = {translate,hasKey,saveKey,clearKey};
 })();

@@ -5,11 +5,15 @@
   const TEXT_BLOCK = 'p,h1,h2,h3,h4,h5,h6,li,blockquote,figcaption,dt,dd,td,th,[role="heading"],[role="paragraph"]';
   const BLOCK = TEXT_BLOCK + ',div,section,main,article';
   const TWEET = '[data-testid="tweetText"]';
+  const POST = '[data-testid="tweet"]' +
+    (/(^|\.)(x|twitter)\.com$/i.test(globalThis.location?.hostname) ? ',article[role="article"]' : '');
+  const POST_BODY = TWEET + ',[data-testid="twitterArticleRichTextView"],[data-testid="twitterArticleReadView"]';
   const MEDIA = [
     '.html5-video-player', '.ytp-caption-window-container', '.ytp-caption-segment', '.caption-window',
     '.bpx-player-subtitle-wrap', '.vjs-text-track-display', '.plyr__captions'
   ].join(',');
   const SKIP = [
+    '[data-testid="User-Name" i]', '[data-testid="UserName" i]', '[data-testid="UserCell" i]',
     '[data-qy-ui]', '[translate="no" i]', '.notranslate', '[hidden]', '[inert]', '[aria-hidden="true" i]',
     '.sr-only', '.visually-hidden', '.screen-reader-text', '.screen-reader-only', '.visuallyhidden',
     'script', 'style', 'noscript', 'template', 'pre', 'code', 'samp', 'kbd', 'var', 'math', 'svg', 'canvas',
@@ -25,6 +29,12 @@
     tint: 'background: rgb(157 210 106 / .18); border-radius: .6em; padding: .45em .72em;',
     plain: ''
   };
+
+  // A post header is a fixed-height row. Only mount translations inside the
+  // body, even when a virtualized post has no named author or time container.
+  function excluded(el) {
+    return el.closest(SKIP) || (el.closest(POST) && !el.closest(POST_BODY));
+  }
 
   function visible(el, inline = false) {
     const style = getComputedStyle(el);
@@ -95,7 +105,7 @@
   // Walk inline children only. Hidden descriptions, buttons and code must never
   // be sent to a translator just because a surrounding paragraph was visible.
   function read(el, source, target, manual = false) {
-    if (!visible(el) || el.closest(SKIP) || el.isContentEditable) return;
+    if (excluded(el) || el.isContentEditable || !visible(el)) return;
     const tweet = el.matches(TWEET);
     let raw = '', declared, longest = 0, nodes = 0;
     function collect(node, lang) {
@@ -214,7 +224,7 @@
     // without charging for a new translation until another explicit gesture.
     job.observer = new MutationObserver(fresh);
     job.observer.observe(el, { subtree:true, characterData:true, childList:true, attributes:true,
-      attributeFilter:['alt','lang','hidden','inert','aria-hidden','translate','contenteditable'] });
+      attributeFilter:['alt','lang','hidden','inert','aria-hidden','translate','contenteditable','data-testid'] });
     singles.set(el, job);
     try {
       const result = (await translate(text, lang))?.trim();
@@ -354,7 +364,7 @@
     // translation. Do not inspect the text until it approaches the viewport.
     function inspect(el) {
       const job = jobs.get(el);
-      if (!el.isConnected || !el.matches(BLOCK) || !el.firstChild || el.querySelector(BLOCK) || el.closest(SKIP)) {
+      if (!el.isConnected || !el.matches(BLOCK) || !el.firstChild || el.querySelector(BLOCK) || excluded(el)) {
         if (job) drop(job);
       } else if (job) {
         update(job);
@@ -432,7 +442,7 @@
       }
       mutations.observe(document.documentElement, {
         subtree: true, childList: true, characterData: true, attributes: true,
-        attributeFilter: ['lang','hidden','inert','aria-hidden','translate','contenteditable','open','role']
+        attributeFilter: ['lang','hidden','inert','aria-hidden','translate','contenteditable','open','role','data-testid']
       });
       if (rescan && document.body) {
         removed = true;

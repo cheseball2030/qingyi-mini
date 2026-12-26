@@ -3,6 +3,15 @@ const $ = id => document.getElementById(id);
 let tab, state, pending=false, ticket=0, timer, hasKey=false, origin='', registered, previous='main';
 const main = document.querySelector('main');
 const settings = async () => QY.settings((await chrome.storage.local.get('preferences')).preferences);
+async function keyCommand(op,key){
+  const reply=await chrome.runtime.sendMessage({qy:'key',op,key});
+  if(!reply?.ok) throw Error();
+  return reply.saved;
+}
+function keyProblem(text){
+  $('problem').hidden=false;
+  $('problem').textContent=text;
+}
 
 function panel(name) {
   clearTimeout(timer);
@@ -20,7 +29,7 @@ function setup(prefs){
   $('forget').hidden=!hasKey;
   $('cancel').textContent=hasKey?'返回':'先管理快捷入口';
   $('key').value='';
-  $('key').placeholder=hasKey?'已设置 · 留空保留原密钥':'粘贴 sk- 开头的密钥';
+  $('key').placeholder=hasKey?'本机已记住 · 留空保留原密钥':'粘贴 sk- 开头的密钥';
   $('problem').hidden=true;
   $('model').value=prefs.model;
   $('save').textContent=hasKey?'保存并返回':'保存密钥，开始使用';
@@ -40,32 +49,35 @@ $('cancel').onclick=()=>{ $('key').value=''; panel('main'); };
 $('save').onclick=async()=>{
   const key=$('key').value.trim();
   if((key||!hasKey) && !/^sk-[A-Za-z0-9_-]{8,245}$/.test(key)){
-    $('problem').hidden=false;
-    $('problem').textContent='请输入 DeepSeek 开放平台的完整 API Key。';
-    return;
+    return keyProblem('请输入 DeepSeek 开放平台的完整 API Key。');
   }
-  $('save').disabled=true;
+  $('save').disabled=$('forget').disabled=true;
   try {
     const prefs=await settings();
     if(key){
-      await chrome.storage.session.set({dsKey:key});
+      hasKey=await keyCommand('save',key);
       $('key').value='';
       prefs.revision++;
     }
     prefs.model=$('model').value;
     await chrome.storage.local.set({preferences:prefs});
-    hasKey=true;
     updateEngine(prefs);
     panel('main');
-  } finally { $('save').disabled=false; }
+  } catch {
+    keyProblem('保存未完成，请检查浏览器本地存储后重试。');
+  } finally { $('save').disabled=$('forget').disabled=false; }
 };
 $('forget').onclick=async()=>{
-  const prefs=await settings();
-  prefs.revision++;
-  await chrome.storage.session.remove('dsKey');
-  await chrome.storage.local.set({preferences:prefs});
-  hasKey=false;
-  setup(prefs);
+  $('save').disabled=$('forget').disabled=true;
+  try{
+    const prefs=await settings();
+    hasKey=await keyCommand('clear');
+    prefs.revision++;
+    await chrome.storage.local.set({preferences:prefs});
+    setup(prefs);
+  }catch{
+    keyProblem('清除未完成，请重新打开青译检查。');
+  }finally{ $('save').disabled=$('forget').disabled=false; }
 };
 function updateEngine(prefs) {
   $('engine').textContent=prefs.model==='deepseek-flash'?'DeepSeek Flash':'DeepSeek Pro';
@@ -235,7 +247,7 @@ for(const key of ['style','reading']) $(key).onclick = e => {
 
 disable(true);
 (async()=>{
-  const [prefs,session,commands,tabs,sites]=await Promise.all([settings(),chrome.storage.session.get(['dsKey','meter']),chrome.commands.getAll(),chrome.tabs.query({active:true,currentWindow:true}),chrome.scripting.getRegisteredContentScripts()]);
+  const [prefs,session,commands,tabs,sites,saved]=await Promise.all([settings(),chrome.storage.session.get('meter'),chrome.commands.getAll(),chrome.tabs.query({active:true,currentWindow:true}),chrome.scripting.getRegisteredContentScripts(),keyCommand('status').catch(()=>null)]);
   tab=tabs[0];
   if (/^https?:\/\//.test(tab?.url||'')) {
     const u=new URL(tab.url);
@@ -244,7 +256,7 @@ disable(true);
     for(const [key,name] of Object.entries(extras)) $(key).checked=sites.some(s=>s.id==='qy-'+name);
     restoreButton((await chrome.storage.local.get(hideKey()))[hideKey()]);
   }
-  hasKey=!!session.dsKey;
+  hasKey=!!saved;
   updateEngine(prefs);
   updateMeter(session.meter);
   const shortcut = name => commands.find(cmd => cmd.name === name)?.shortcut || '';
@@ -253,4 +265,5 @@ disable(true);
   $('auto').parentElement.title = '以后自动翻译本站可见段落，会产生 API 费用。';
   if(!hasKey) setup(prefs);
   else panel('main');
+  if(saved===null) keyProblem('无法读取本机密钥，请检查浏览器本地存储。');
 })();

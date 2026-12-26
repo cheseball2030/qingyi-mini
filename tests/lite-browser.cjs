@@ -34,7 +34,11 @@ fs.mkdirSync(qa,{recursive:true});
          ['Şehrin','找一个远离城市灯光的安静角落。'],
          ['별을','看星星并不需要望远镜。'],
          ['مرحبا','欢迎来到星星的世界。'],
-         ['A bright','今晚能看见一颗明亮的彗星。\n日落后，向西看。🌠']
+         ['A bright','今晚能看见一颗明亮的彗星。\n日落后，向西看。🌠'],
+         ['The spring workshop','春季工作坊将在周六开放。'],
+         ['Bring a notebook','带一本笔记本，记录花园里光线的变化。'],
+         ['The east gate','东门会在日落前一小时关闭。'],
+         ['Our next walk','下次散步从池塘边的木桥出发。']
        ];
        const translations=texts.map(t=>pairs.find(([start])=>t.startsWith(start))?.[1]||'你好');
        return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:JSON.stringify({translations})}}],
@@ -400,6 +404,83 @@ fs.mkdirSync(qa,{recursive:true});
    assert.equal((await history()).length,afterCtrl.length,'hiding the translation must not request it again');
    await page.locator('#mock-posts').evaluate(el=>el.remove());
    assert.deepEqual(await worker.evaluate(()=>chrome.scripting.getRegisteredContentScripts()),[]);
+
+   // A fixed-height profile row on a synthetic X timeline must never gain
+   // a translation, including quoted posts and recycled timeline entries.
+   {
+     await page.reload();
+     await page.bringToFront();
+     const before=(await history()).length;
+     const bodies=[
+       'The spring workshop opens on Saturday.',
+       'Bring a notebook to record the changing light in the garden.',
+       'The east gate closes one hour before sunset.',
+       'Our next walk starts at the wooden bridge by the pond.'
+     ];
+     const post=(i,name,testid='')=>`
+       <div class="byline" ${testid?'data-testid="'+testid+'"':''}>
+         <a role="link" href="/fixture_user_${i}"><div class="display"><span>${name}</span></div></a>
+         <svg data-testid="icon-verified" aria-label="Verified" viewBox="0 0 16 16" width="16" height="16">
+           <circle cx="8" cy="8" r="8" fill="#2388ce"/><path d="M4 8l3 3 5-6" fill="none" stroke="white" stroke-width="2"/>
+         </svg>
+         <a href="/fixture_user_${i}">@fixture_user_${i}</a> ·
+         <a href="/fixture_user_${i}/status/123"><time datetime="2026-01-01T09:00Z">2h</time></a>
+       </div>
+       <div data-testid="tweetText" lang="en"><span>${bodies[i]}</span></div>`;
+     await page.evaluate(html=>{
+       document.querySelector('style').textContent=`
+         body{margin:0;background:#f5f7f9;font:16px/1.45 system-ui;color:#192933}
+         #timeline{width:600px;margin:24px auto;background:white;border:1px solid #dde3e6}
+         article{padding:20px 24px;border-bottom:1px solid #dde3e6}
+         .quote{border:1px solid #dde3e6;padding:14px;margin-top:12px;border-radius:12px}
+         .byline,.display{height:22px;line-height:22px;white-space:nowrap}
+         .byline{display:flex;gap:6px;align-items:center;color:#566974;font-size:14px}
+         .display{font-weight:700;color:#192933;font-size:16px}
+         a{color:inherit;text-decoration:none}
+         [data-testid="tweetText"]{margin-top:6px}`;
+       document.body.innerHTML=html;
+       window.scrollTo(0,0);
+     },`<main id="timeline">
+       <article data-testid="tweet">${post(0,'Meadow Workshop','User-Name')}
+         <div role="link" class="quote">${post(1,'Amber Garden Notes','UserName')}</div>
+       </article>
+       <article data-testid="tweet">${post(2,'North Orchard Journal')}</article>
+     </main>`);
+     const layout=()=>page.locator('.byline').evaluateAll(rows=>rows.map(row=>{
+       const box=row.getBoundingClientRect();
+       const bottom=Math.max(box.bottom,...[...row.querySelectorAll('*')].map(n=>n.getBoundingClientRect().bottom));
+       return {
+         height:box.height, name:row.querySelector('.display').getBoundingClientRect().height,
+         visible:getComputedStyle(row.querySelector('.display')).visibility==='visible',
+         clear:bottom<=row.nextElementSibling.getBoundingClientRect().top
+       };
+     }));
+     const initial=await layout();
+     assert.equal(initial.length,3);
+     assert.ok(initial.every(r=>r.visible && r.clear && r.height===22 && r.name===22));
+     let expected=3;
+     await command('page',true);
+     for(const reading of ['dual','only','first','dual']){
+       await command('preferences',{reading});
+       await page.waitForFunction(mode=>[...document.querySelectorAll('[data-testid="tweetText"]')].every(el=>{
+         const host=el.querySelector('[data-qy-paragraph="'+mode+'"]');
+         return host?.shadowRoot.textContent.trim() && host.getBoundingClientRect().height>0 &&
+           getComputedStyle(host).visibility==='visible' && (el.firstChild===host)===(mode==='first');
+       }),reading);
+       assert.equal(await page.locator('.byline [data-qy-paragraph]').count(),0,'author translated in '+reading);
+       assert.equal(await page.locator('#timeline [data-qy-paragraph]').count(),3);
+       assert.deepEqual(await layout(),initial,'profile layout changed in '+reading);
+       const sent=(await history()).slice(before).flatMap(c=>c.texts);
+       assert.deepEqual(sent.sort(),bodies.slice(0,expected).sort(),'only post bodies may be billed');
+       if(reading==='first'){
+         await page.locator('article:last-child').evaluate((article,html)=>{article.innerHTML=html},post(3,'Willow Pond Fieldnotes'));
+         expected++;
+       }
+     }
+     await page.locator('#timeline').screenshot({path:path.join(qa,'x-layout.png')});
+     await command('page',false);
+     await page.reload();
+   }
    await popup.click('#config');
    await popup.selectOption('#model','deepseek-v4-pro');
    await popup.click('#save');
@@ -426,7 +507,7 @@ fs.mkdirSync(qa,{recursive:true});
    await popup.waitForFunction(()=>document.querySelector('#forget').hidden);
    await popup.click('#cancel');
    await popup.locator('#options').waitFor();
-   assert.equal(await worker.evaluate(async()=>!!(await chrome.storage.session.get('dsKey')).dsKey),false);
+   assert.equal(await worker.evaluate(()=>DeepSeek.hasKey()),false);
    const count=(await history()).length;
    await page.reload();
    await page.waitForTimeout(470);

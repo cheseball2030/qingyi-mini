@@ -20,7 +20,17 @@ chrome.commands.onCommand.addListener((name,tab)=>{
 });
 
 chrome.runtime.onMessage.addListener((req, sender, respond) => {
-  if (sender.id !== chrome.runtime.id || !sender.tab || sender.frameId !== 0 ||
+  if (sender.id !== chrome.runtime.id) return;
+  // Only the packaged settings panel can save or erase a key. No message
+  // handler returns the key itself, including to the popup.
+  if (sender.url===chrome.runtime.getURL('popup.html') && req?.qy==='key') {
+    const task=req.op==='save'?DeepSeek.saveKey(req.key):
+      req.op==='clear'?DeepSeek.clearKey():DeepSeek.hasKey();
+    task.then(result=>respond({ok:true,saved:req.op==='status'?result:req.op==='save'}),
+      ()=>respond({ok:false}));
+    return true;
+  }
+  if (!sender.tab || sender.frameId !== 0 ||
       !/^https?:\/\//.test(sender.url || '')) return;
   const tabId=sender.tab.id, documentId=sender.documentId;
   if(req?.qy==='float-page' || req?.qy==='load-one'){
@@ -34,7 +44,7 @@ chrome.runtime.onMessage.addListener((req, sender, respond) => {
     return true;
   }
   if (req?.qy === 'hasKey') {
-    chrome.storage.session.get('dsKey').then(data=>respond(!!data.dsKey),()=>respond(false));
+    DeepSeek.hasKey().then(respond,()=>respond(false));
     return true;
   }
   if (req?.qy !== 'translate') return;
