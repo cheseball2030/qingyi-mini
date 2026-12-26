@@ -152,19 +152,94 @@ fs.mkdirSync(qa,{recursive:true});
    await toggle('#floating','qy-float',true);
    await floatLabel('翻译本页');
    assert.equal(await popup.isChecked('#dot'),false);
-   const start=await floating.boundingBox();
-   await page.mouse.move(start.x+start.width/2,start.y+start.height/2);
-   await page.screenshot({clip:{x:968,y:344,width:312,height:105},path:path.join(qa,'launcher.png')});
-   await page.mouse.down();
-   await page.mouse.move(135,285,{steps:12});
-   await page.mouse.up();
+   const viewport=page.viewportSize();
+   const clientWidth=()=>page.evaluate(()=>document.documentElement.clientWidth);
+   const docked=async side=>{
+     await page.waitForFunction(side=>{
+       const host=document.querySelector('[data-qy-ui="float"]');
+       if(host?.dataset.dock!==side) return false;
+       const r=host.getBoundingClientRect();
+       const x=side==='left'?0:document.documentElement.clientWidth-40;
+       return r.width===40 && r.height===40 && Math.abs(r.x-x)<1;
+     },side);
+     return floating.boundingBox();
+   };
+   const leaveDock=async()=>{
+     await page.mouse.move(viewport.width/2,12);
+     await page.waitForTimeout(320);
+   };
+   const dragDock=async(side,x,y)=>{
+     const box=await docked(side);
+     // First hit the exposed part of the collapsed button, then grab its center.
+     await page.mouse.move(box.x+(side==='left'?6:34),box.y+20);
+     await page.waitForTimeout(210);
+     await page.mouse.move(box.x+20,box.y+20);
+     await page.mouse.down();
+     try { await page.mouse.move(x,y,{steps:20}); }
+     finally { await page.mouse.up(); }
+   };
+   await leaveDock();
+   const start=await docked('right');
+   const width=await clientWidth();
+   const clip={x:width-312,y:Math.round(start.y+20)-52,width:312,height:105};
+   const rest=await page.screenshot({clip,path:path.join(qa,'launcher-rest.png')});
+   // Enter the 40px hover area without touching the visible 17px strip.
+   await page.mouse.move(width-33,start.y+20);
+   await page.waitForTimeout(210);
+   const expanded=await page.screenshot({clip,path:path.join(qa,'launcher.png')});
+   assert.ok(!expanded.equals(rest),'hover must visibly expand the docked button');
+   await leaveDock();
+   assert.ok((await page.screenshot({clip})).equals(rest),'the launcher must retract on pointer exit');
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width,'the dock must not widen the page');
+   assert.equal((await history()).length,initialCalls,'hover must not request translation');
+
+   for(const side of ['left','right']){
+     const left=side==='left';
+     await dragDock(left?'right':'left',left?38:width-5,left?244:376);
+     await leaveDock();
+     const placed=await docked(side);
+     if(left){
+       const leftClip={...clip,x:0,y:Math.round(placed.y+20)-52};
+       await page.screenshot({clip:leftClip,path:path.join(qa,'launcher-left-rest.png')});
+       await page.mouse.move(33,placed.y+20);
+       await page.waitForTimeout(220);
+       await page.screenshot({clip:leftClip,path:path.join(qa,'launcher-left.png')});
+       await leaveDock();
+     }
+     await page.reload();
+     await floatLabel('翻译本页');
+     const reloaded=await docked(side);
+     assert.ok(Math.abs(reloaded.y-placed.y)<2,side+' dock height must persist across reloads');
+     await page.setViewportSize({...viewport,width:viewport.width-180});
+     await docked(side);
+     await page.setViewportSize(viewport);
+     await docked(side);
+     assert.equal((await history()).length,initialCalls,'docking and resizing must not request translation');
+   }
+
+   // A single click on the exposed edge must act immediately, even without a
+   // preceding hover. Restoring the original must not send another request.
+   const right=await docked('right');
+   const clickEdge=()=>page.mouse.click(right.x+34,right.y+20);
+   await clickEdge();
+   await floatLabel('还原原文');
+   await page.waitForFunction(()=>document.querySelectorAll('[data-qy-paragraph]').length===4);
+   await leaveDock();
+   await clickEdge();
+   await floatLabel('翻译本页');
+   await page.locator('[data-qy-paragraph]').first().waitFor({state:'detached'});
+   const dockCalls=(await history()).length;
+   assert.equal(dockCalls,initialCalls+1,'a docked translate/restore pair must issue exactly one request');
+   await dragDock('right',135,285);
    await page.waitForTimeout(150);
    const moved=await floating.boundingBox();
-   assert.ok(Math.abs(start.x-moved.x)>50,'drag must move the floating button');
-   assert.equal((await history()).length,initialCalls,'drag must not request translation');
+   assert.equal(await floating.getAttribute('data-dock'),null);
+   assert.ok(Math.abs(moved.x+20-135)<2 && Math.abs(moved.y+20-285)<2,'dragging away must undock the launcher');
+   assert.equal((await history()).length,dockCalls,'drag must not request translation');
    await page.reload();
    await floatLabel('翻译本页');
    const restored=await floating.boundingBox();
+   assert.equal(await floating.getAttribute('data-dock'),null);
    await assert.rejects(probe(),/Receiving end does not exist/);
    assert.ok(Math.abs(restored.x-moved.x)<2 && Math.abs(restored.y-moved.y)<2,'drag position must persist');
    await floating.click({button:'right'});
@@ -182,12 +257,12 @@ fs.mkdirSync(qa,{recursive:true});
    assert.equal(await popup.isChecked('#floating'),true);
    await page.reload();
    await floatLabel('翻译本页');
-   assert.equal((await history()).length,initialCalls,'showing optional controls must not translate the page');
+   assert.equal((await history()).length,dockCalls,'showing optional controls must not translate the page');
    await floating.click();
    await floatLabel('还原原文');
    await page.waitForFunction(()=>document.querySelectorAll('[data-qy-paragraph]').length===4);
    const translatedCalls=(await history()).length;
-   assert.equal(translatedCalls,initialCalls+1);
+   assert.equal(translatedCalls,dockCalls+1);
 
    // Select the first word with a real pointer drag, without touching its
    // translated sibling. A short pass over the dot must not issue a request.

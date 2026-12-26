@@ -138,7 +138,7 @@ const allWeb=['https://*/*','http://*/*'];
 const extras={floating:'float',dot:'dot',ctrl:'ctrl'};
 function restoreButton(hidden){
   $('restore').hidden=!hidden || !$('floating').checked;
-  $('drag').textContent=$('restore').hidden?'拖动定位，点击翻译':'本站已隐藏';
+  $('drag').textContent=$('restore').hidden?'贴边收起，靠近展开':'本站已隐藏';
 }
 const hideKey=()=>'hide:'+new URL(tab.url).hostname;
 $('restore').onclick=async()=>{
