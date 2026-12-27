@@ -148,6 +148,14 @@ async function send(action, value) {
 }
 const allWeb=['https://*/*','http://*/*'];
 const extras={floating:'float',dot:'dot',ctrl:'ctrl'};
+let shortcutState;
+const shortcuts=(name,on)=>chrome.runtime.sendMessage({qy:'shortcuts',name,on});
+function showShortcuts(data){
+  if(!data) throw Error();
+  shortcutState=data;
+  for(const [id,name] of Object.entries(extras)) $(id).checked=data.enabled.includes(name);
+  $('grant').hidden=data.allowed || !data.enabled.length;
+}
 function restoreButton(hidden){
   $('restore').hidden=!hidden || !$('floating').checked;
   $('drag').textContent=$('restore').hidden?'贴边收起，靠近展开':'本站已隐藏';
@@ -170,34 +178,35 @@ async function stopAuto(pattern){
   const pages=await chrome.tabs.query({url:pattern});
   await Promise.allSettled(pages.map(p=>chrome.tabs.sendMessage(p.id,{qy:'auto-off'},{frameId:0})));
 }
-for(const [key,name] of Object.entries(extras)){
-  const id='qy-'+name, flag=name+'On', js=[name+'.js'];
-  const el=$(key);
-  el.onchange=async()=>{
-    const on=el.checked;
-    message('');
-    for(const item of Object.keys(extras)) $(item).disabled=true;
-    try{
-      if(on){
-        if(!await chrome.permissions.request({origins:allWeb})) throw Error('未授权，快捷入口已保持关闭。');
-        await chrome.scripting.registerContentScripts([{id,matches:allWeb,js,runAt:'document_idle'}]);
-        await chrome.storage.local.set({[flag]:true});
-        await chrome.scripting.executeScript({target:{tabId:tab.id},files:js})
-          .catch(()=>message('已开启。请刷新普通网页后使用。'));
-      }else{
-        await chrome.scripting.unregisterContentScripts({ids:[id]});
-        await chrome.storage.local.set({[flag]:false});
-        await releaseHosts();
-      }
-    }catch(e){
-      el.checked=!!(await chrome.scripting.getRegisteredContentScripts({ids:[id]})).length;
-      message(e.message.startsWith('未授权')?e.message:'切换失败，请检查青译的网站权限。');
-    }finally{
-      if(name==='float') restoreButton((await chrome.storage.local.get(hideKey()))[hideKey()]);
-      for(const item of Object.keys(extras)) $(item).disabled=false;
+async function setShortcuts(name,on=true){
+  message('');
+  const buttons=['grant',...Object.keys(extras)];
+  for(const id of buttons) $(id).disabled=true;
+  try{
+    const grant=!shortcutState?.allowed;
+    if(on && grant && !await chrome.permissions.request({origins:allWeb})){
+      if(shortcutState) showShortcuts(shortcutState);
+      return message('尚未授权，快捷入口暂未生效。仍可使用面板翻译。');
     }
-  };
+    showShortcuts(await shortcuts(name,on));
+    if(on && shortcutState.allowed){
+      const names=grant?shortcutState.enabled:[name];
+      if(names.length) await chrome.scripting.executeScript({target:{tabId:tab.id},files:names.map(n=>n+'.js')})
+        .catch(()=>message('已开启。请刷新普通网页后使用。'));
+    }else if(!shortcutState.enabled.length){
+      await releaseHosts();
+      showShortcuts(await shortcuts());
+    }
+    restoreButton((await chrome.storage.local.get(hideKey()))[hideKey()]);
+  }catch{
+    if(shortcutState) showShortcuts(shortcutState);
+    message('切换失败，请检查青译的网站权限。');
+  }finally{
+    for(const id of buttons) $(id).disabled=false;
+  }
 }
+$('grant').onclick=()=>setShortcuts();
+for(const [key,name] of Object.entries(extras)) $(key).onchange=()=>setShortcuts(name,$(key).checked);
 $('auto').onchange=async()=>{
   const on=$('auto').checked;
   $('auto').disabled=true;
@@ -213,7 +222,7 @@ $('auto').onchange=async()=>{
       await chrome.scripting.unregisterContentScripts({ids:[registered.id]});
       registered=null;
       await stopAuto(origin);
-      if(!Object.keys(extras).some(key=>$(key).checked)){
+      if(!shortcutState?.allowed || !shortcutState.enabled.length){
         await chrome.permissions.remove({origins:[origin]}).catch(()=>{});
         await releaseHosts();
       }
@@ -247,13 +256,14 @@ for(const key of ['style','reading']) $(key).onclick = e => {
 
 disable(true);
 (async()=>{
-  const [prefs,session,commands,tabs,sites,saved]=await Promise.all([settings(),chrome.storage.session.get('meter'),chrome.commands.getAll(),chrome.tabs.query({active:true,currentWindow:true}),chrome.scripting.getRegisteredContentScripts(),keyCommand('status').catch(()=>null)]);
+  const [prefs,session,commands,tabs,sites,saved,entries]=await Promise.all([settings(),chrome.storage.session.get('meter'),chrome.commands.getAll(),chrome.tabs.query({active:true,currentWindow:true}),chrome.scripting.getRegisteredContentScripts(),keyCommand('status').catch(()=>null),shortcuts().catch(()=>null)]);
   tab=tabs[0];
   if (/^https?:\/\//.test(tab?.url||'')) {
     const u=new URL(tab.url);
     origin=u.protocol+'//'+u.hostname+'/*';
     registered=sites.find(e=>e.id.startsWith('site-') && e.matches.includes(origin));
-    for(const [key,name] of Object.entries(extras)) $(key).checked=sites.some(s=>s.id==='qy-'+name);
+    if(entries) showShortcuts(entries);
+    else $('grant').hidden=false;
     restoreButton((await chrome.storage.local.get(hideKey()))[hideKey()]);
   }
   hasKey=!!saved;

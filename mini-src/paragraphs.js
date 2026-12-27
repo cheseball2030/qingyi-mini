@@ -36,6 +36,19 @@
     return el.closest(SKIP) || (el.closest(POST) && !el.closest(POST_BODY));
   }
 
+  // Use a positive layout test. Skipped text (e.g. a Chinese paragraph,
+  // account name or code) must never turn into a billable page request.
+  function blank(el) {
+    if (!el.matches('html,body,main,section,article,div,aside,ul,ol') ||
+        el.closest(SKIP + ',' + TEXT_BLOCK + ',' + POST_BODY + ',a,[role="link"],[onclick],[draggable="true"],[role="checkbox"]') ||
+        el.isContentEditable || !getSelection()?.isCollapsed || getComputedStyle(el).cursor==='pointer') return false;
+    for (const child of el.childNodes) {
+      if (child.nodeType===Node.TEXT_NODE && child.data.trim()) return false;
+      if (child.nodeType===Node.ELEMENT_NODE && child.matches('span,b,i,strong,em,small,mark,abbr') && child.textContent.trim()) return false;
+    }
+    return true;
+  }
+
   function visible(el, inline = false) {
     const style = getComputedStyle(el);
     if (style.visibility !== 'visible' || style.opacity === '0' || style.contentVisibility === 'hidden') return false;
@@ -494,7 +507,7 @@
     current = null;
   }
   globalThis.QYPage = {
-    start, stop, single, clearSingle,
+    start, stop, single, clearSingle, blank,
     status: () => current?.status() || { state: 'off', count: 0, failed: 0 },
     setStyle(value) {
       current?.setStyle(value);

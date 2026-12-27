@@ -114,6 +114,7 @@
     if(area!=='local') return;
     if(changes.floatPos && !press) position(changes.floatPos.newValue);
     if(changes[hiddenKey]) hidden=!!changes[hiddenKey].newValue;
+    if(changes.floatOn?.newValue) visible=true;
     if(changes.floatOn && !changes.floatOn.newValue){
       visible=false;
       host.remove();
@@ -127,7 +128,7 @@
   chrome.storage.onChanged.addListener(change);
   chrome.storage.local.get(['floatOn','floatPos',hiddenKey]).then(data=>{
     if(globalThis.QYFloat!==status) return;
-    visible=!!data.floatOn;
+    visible=data.floatOn!==false;
     hidden=!!data[hiddenKey];
     position(data.floatPos && snap(data.floatPos,document.documentElement.clientWidth||innerWidth));
     status(!!globalThis.QYActive);

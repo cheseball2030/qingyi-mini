@@ -68,6 +68,28 @@ async function save(popup,model,index){
   await checkNoEcho(popup);
 }
 
+async function checkRegistrations(worker,dot){
+  const expected=dot?['qy-ctrl','qy-dot','qy-float']:['qy-ctrl','qy-float'];
+  // onInstalled and onStartup may still be registering the launchers when
+  // the first tab responds. Wait for the actual browser registration list.
+  const ids=await worker.evaluate(async expected=>{
+    const deadline=performance.now()+5000;
+    while(true){
+      const scripts=await chrome.scripting.getRegisteredContentScripts();
+      const ids=scripts.map(script=>script.id).sort();
+      if(ids.join()===expected.join() || performance.now()>=deadline) return ids;
+      await new Promise(resolve=>setTimeout(resolve,60));
+    }
+  },expected);
+  assert.deepEqual(ids,expected,'launcher registrations must respect the saved choice without enabling site translation');
+}
+
+async function checkSwitches(popup,dot){
+  await popup.locator('#page:enabled').waitFor();
+  assert.deepEqual(await popup.evaluate(()=>['floating','dot','ctrl','auto'].map(id=>
+    document.getElementById(id).checked)),[true,dot,true,false],'incorrect launcher or automatic translation switches');
+}
+
 async function test(root){
   const profile=path.join(root,'profile');
   const extension=path.join(root,'extension');
@@ -75,6 +97,10 @@ async function test(root){
   fs.cpSync(bundle,extension,{recursive:true,filter:file=>!fs.lstatSync(file).isSymbolicLink()});
   const manifestFile=path.join(extension,'manifest.json');
   const manifest=JSON.parse(fs.readFileSync(manifestFile,'utf8'));
+  // Simulate previously granted optional access only in the disposable copy.
+  // HTTP(S) remains blocked except for the one local Playwright response.
+  manifest.host_permissions=[...new Set([...(manifest.host_permissions||[]),...(manifest.optional_host_permissions||[])])];
+  delete manifest.optional_host_permissions;
   // A cold MV3 worker can be asleep until the first event. In the temporary
   // copy only, have our one fixture trigger the ordinary hasKey message.
   fs.writeFileSync(path.join(extension,'qa-wake.js'),`
@@ -93,6 +119,7 @@ async function test(root){
   let extensionId;
 
   async function run(saved,expectedCalls,steps){
+    const freshInstall=extensionId===undefined;
     const context=await chromium.launchPersistentContext(profile,{
       executablePath,headless:true,locale:'zh-CN',
       args:['--headless=new','--mute-audio','--disable-gpu','--disable-background-networking',
@@ -130,15 +157,30 @@ async function test(root){
       assert.equal(identity.id,extensionId,'the extension ID must survive a restart');
       assert.equal(identity.version,manifest.version);
       await checkStorage(worker);
+      assert.equal(await worker.evaluate(()=>chrome.permissions.contains({origins:['https://*/*','http://*/*']})),true);
+      await checkRegistrations(worker,freshInstall);
+      // A dynamic script registered after the initial navigation is injected
+      // on the next document. Verify it appears before any popup is opened.
+      const launcher=page.locator('[data-qy-ui="float"]');
+      if(!await launcher.count()){
+        await page.reload();
+        await page.waitForFunction(()=>document.documentElement.dataset.testReady!==undefined);
+        assert.equal(await page.evaluate(()=>document.documentElement.dataset.testReady),String(saved));
+      }
+      await launcher.waitFor();
+      assert.equal(await page.locator('[data-qy-paragraph]').count(),0);
+      assert.equal(await worker.evaluate(()=>self.testRequests.length),0,'launchers must never initiate translation on startup');
       const openPopup=async()=>{
         const popup=await context.newPage();
         await page.bringToFront();
         await popup.goto('chrome-extension://'+extensionId+'/'+manifest.action.default_popup);
         await popup.locator(saved?'#page:enabled':'#setup').waitFor();
         await checkNoEcho(popup);
+        if(saved) await checkSwitches(popup,false);
         return popup;
       };
       await steps(worker,openPopup);
+      await checkRegistrations(worker,false);
       assert.equal(await worker.evaluate(()=>self.testRequests.length),expectedCalls,'unexpected translation request');
       await checkStorage(worker);
     }finally{
@@ -150,6 +192,13 @@ async function test(root){
     const popup=await openPopup();
     await settings(popup,false);
     await save(popup,flash,0);
+    await checkSwitches(popup,true);
+    await popup.uncheck('#dot');
+    await popup.waitForFunction(()=>{
+      const dot=document.querySelector('#dot');
+      return !dot.disabled && !dot.checked;
+    });
+    await checkSwitches(popup,false);
     await popup.close();
   });
   await run(true,3,async(worker,openPopup)=>{
@@ -183,6 +232,8 @@ async function test(root){
     await checkTranslation(worker,pro,null);
     const popup=await openPopup();
     await settings(popup,false);
+    await popup.click('#cancel');
+    await checkSwitches(popup,false);
     await popup.close();
   });
 }
@@ -201,7 +252,7 @@ async function main(){
       current.dev===original.dev && current.ino===original.ino,'temporary test directory identity changed');
     fs.rmSync(root,{recursive:true,maxRetries:8,retryDelay:200});
   }
-  console.log('PASS persistence: restart, model change, key replacement, update and removal');
+  console.log('PASS persistence: launcher defaults, opt-out, restart, model change, key replacement, update and removal');
 }
 main().catch(error=>{
   console.error(String(error.stack || error).replace(/sk-[A-Za-z0-9_-]+/g,'[redacted]'));

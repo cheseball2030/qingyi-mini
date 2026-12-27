@@ -72,7 +72,7 @@ fs.mkdirSync(qa,{recursive:true});
    await popup.click('#save');
    await popup.waitForFunction(()=>document.querySelector('#page').disabled===false);
    assert.deepEqual(await history(),[]);
-   await shot('home');
+   await shot('ungranted');
    await assert.rejects(probe(),/Receiving end does not exist/);
    await popup.click('#page');
    await page.waitForFunction(()=>document.querySelectorAll('[data-qy-paragraph]').length===4);
@@ -122,14 +122,23 @@ fs.mkdirSync(qa,{recursive:true});
 
    // Exercise real registrations and trusted mouse events, but grant no new
    // host permissions. Only the already-authorized fixture can load these scripts.
-   const mockPermissions=()=>popup.evaluate(()=>{
-     chrome.permissions.request=async({origins})=>
-       origins.length===2 && origins.includes('https://*/*') && origins.includes('http://*/*');
-     chrome.permissions.remove=async()=>true;
+   await worker.evaluate(()=>{
+     chrome.permissions.contains=async()=>!!(await chrome.storage.session.get('qaGranted')).qaGranted;
      const register=chrome.scripting.registerContentScripts.bind(chrome.scripting);
      chrome.scripting.registerContentScripts=entries=>register(entries.map(entry=>
        ['qy-float','qy-dot','qy-ctrl'].includes(entry.id)?{...entry,matches:['https://api.deepseek.com/*']}:entry
      ));
+   });
+   const mockPermissions=()=>popup.evaluate(()=>{
+     chrome.permissions.request=async({origins})=>{
+       if(origins.length!==2 || !origins.includes('https://*/*') || !origins.includes('http://*/*')) return false;
+       await chrome.storage.session.set({qaGranted:true});
+       return true;
+     };
+     chrome.permissions.remove=async()=>{
+       await chrome.storage.session.remove('qaGranted');
+       return true;
+     };
    });
    const toggle=async(selector,scriptId,on)=>{
      await popup.locator(selector).setChecked(on);
@@ -145,16 +154,23 @@ fs.mkdirSync(qa,{recursive:true});
    const floatLabel=text=>page.waitForFunction(text=>
      document.querySelector('[data-qy-ui="float"]')?.getAttribute('aria-label')?.includes(text),text);
    const initialCalls=(await history()).length;
+   for(const id of ['floating','dot','ctrl']) assert.equal(await popup.isChecked('#'+id),true);
+   assert.equal(await popup.isChecked('#auto'),false);
    await popup.evaluate(()=>chrome.permissions.request=async()=>false);
-   await popup.click('#floating');
-   await popup.waitForFunction(()=>!document.querySelector('#floating').checked);
+   await popup.click('#grant');
+   await popup.waitForFunction(()=>!document.querySelector('#grant').disabled && document.querySelector('#message').textContent.includes('尚未授权'));
    assert.equal(await floating.count(),0);
+   assert.deepEqual(await worker.evaluate(()=>chrome.scripting.getRegisteredContentScripts()),[]);
    assert.equal((await history()).length,initialCalls);
    await mockPermissions();
-   assert.equal(await popup.isChecked('#floating'),false);
-   assert.equal(await popup.isChecked('#dot'),false);
-   await toggle('#floating','qy-float',true);
+   await popup.click('#grant');
    await floatLabel('翻译本页');
+   await popup.waitForFunction(()=>document.querySelector('#grant').hidden && !document.querySelector('#dot').disabled);
+   assert.deepEqual(await worker.evaluate(async()=>(await chrome.scripting.getRegisteredContentScripts()).map(e=>e.id).sort()),['qy-ctrl','qy-dot','qy-float']);
+   assert.equal((await history()).length,initialCalls);
+   await shot('home');
+   await toggle('#ctrl','qy-ctrl',false);
+   await toggle('#dot','qy-dot',false);
    assert.equal(await popup.isChecked('#dot'),false);
    const viewport=page.viewportSize();
    const clientWidth=()=>page.evaluate(()=>document.documentElement.clientWidth);
@@ -256,6 +272,8 @@ fs.mkdirSync(qa,{recursive:true});
    await mockPermissions();
    await popup.click('#restore');
    await floatLabel('翻译本页');
+   assert.equal(await popup.isChecked('#dot'),false,'explicit opt-out must persist');
+   assert.equal(await popup.isChecked('#ctrl'),false,'explicit opt-out must persist');
    await toggle('#dot','qy-dot',true);
    await shot('shortcuts');
    assert.equal(await popup.isChecked('#floating'),true);
@@ -357,14 +375,18 @@ fs.mkdirSync(qa,{recursive:true});
      posts.innerHTML='<div data-testid="tweetText" lang="en"><span id="comet">A bright comet is visible tonight.</span>'+
        '<br><span>Look west after sunset.</span><img alt="🌠" width="20" height="20"></div>'+
        '<div data-testid="tweetText" lang="en"><span>A different post must stay local.</span></div>'+
-       '<input id="ctrl-field" value="Private words">';
+       '<input id="ctrl-field" value="Private words"> '+
+       '<a id="ctrl-link" href="#local-reference">Open reference</a> '+
+       '<button id="ctrl-button" type="button">Next</button>'+
+       '<p id="ctrl-chinese" lang="zh" style="margin:0">这段文字已经是简体中文。</p>'+
+       '<div id="ctrl-gap" style="position:fixed;left:20px;top:300px;width:80px;height:40px"></div>';
      document.querySelector('article').prepend(posts);
    });
    const comet=page.locator('#comet');
-   const noSingle=async reason=>{
+   const noSingle=async (reason,expected=ctrlCalls)=>{
      await page.waitForTimeout(250);
      assert.equal(await page.locator('[data-qy-paragraph]').count(),0,reason);
-     assert.equal((await history()).length,ctrlCalls,reason);
+     assert.equal((await history()).length,expected,reason);
    };
    await comet.hover();
    await page.keyboard.press('Control+ArrowLeft');
@@ -394,14 +416,59 @@ fs.mkdirSync(qa,{recursive:true});
    await comet.hover();
    await tapCtrl();
    await single.waitFor({state:'detached'});
+   assert.equal((await history()).length,afterCtrl.length,'hiding the translation must not request it again');
+
+   // A skipped paragraph or control is not empty space. Hover these controls
+   // without focusing them so the active-element guard cannot mask a regression.
+   for(const target of ['#ctrl-chinese','#ctrl-link','#ctrl-button','#ctrl-field']){
+     await page.locator(target).hover();
+     await tapCtrl();
+     await noSingle('Ctrl on '+target+' must not fall back to translating the page',afterCtrl.length);
+     assert.equal((await probe()).page.state,'off');
+   }
+   await page.mouse.move(5,300);
+   assert.ok(await page.evaluate(()=>document.elementFromPoint(5,300).matches('body,html')));
+   await page.keyboard.press('Control+ArrowRight');
+   await noSingle('Ctrl in a shortcut on the blank margin must be ignored',afterCtrl.length);
+
+   // A real page margin and an empty layout element should both toggle the
+   // reader. Use a non-default layout to verify the saved preferences survive.
+   const previousCtrlPrefs=(await probe()).prefs;
+   await command('preferences',{reading:'first',style:'tint'});
+   const expectedCtrlTexts=[...call.texts,afterCtrl.at(-1).texts[0],'A different post must stay local.'].sort();
+   for(const blank of ['margin','empty div']){
+     if(blank==='margin') await page.mouse.move(5,300);
+     else await page.locator('#ctrl-gap').hover();
+     await tapCtrl();
+     await page.waitForFunction(n=>document.querySelectorAll('[data-qy-paragraph]').length===n,expectedCtrlTexts.length);
+     const modes=await page.locator('[data-qy-paragraph]').evaluateAll(nodes=>({
+       parents:new Set(nodes.map(el=>el.parentNode)).size,
+       styled:nodes.every(el=>el.dataset.qyParagraph==='first' && el.parentNode.firstChild===el &&
+         !!el.shadowRoot.firstChild.style.background)
+     }));
+     assert.deepEqual(modes,{parents:expectedCtrlTexts.length,styled:true},'one styled translation per paragraph');
+     assert.equal((await probe()).page.count,expectedCtrlTexts.length);
+     const translated=(await history()).slice(ctrlCalls).flatMap(c=>c.texts).sort();
+     assert.deepEqual(translated,expectedCtrlTexts,'Ctrl on '+blank+' must reuse cached translations');
+     await tapCtrl();
+     await page.locator('[data-qy-paragraph]').first().waitFor({state:'detached'});
+     const restoredCtrl=await probe();
+     assert.equal(restoredCtrl.page.state,'off');
+     assert.equal(restoredCtrl.prefs.reading,'first');
+     assert.equal(restoredCtrl.prefs.style,'tint');
+     assert.deepEqual((await history()).slice(ctrlCalls).flatMap(c=>c.texts).sort(),expectedCtrlTexts);
+   }
+   await command('preferences',{reading:previousCtrlPrefs.reading,style:previousCtrlPrefs.style});
+   const ctrlEnd=(await history()).length;
    await toggle('#ctrl','qy-ctrl',false);
    assert.equal(await ctrlOn(),false);
    await page.bringToFront();
    await comet.hover();
    await tapCtrl();
-   await page.waitForTimeout(250);
-   assert.equal(await single.count(),0,'disabling Ctrl must also remove the current tab handler');
-   assert.equal((await history()).length,afterCtrl.length,'hiding the translation must not request it again');
+   await noSingle('disabling Ctrl must remove the single-paragraph handler',ctrlEnd);
+   await page.mouse.move(5,300);
+   await tapCtrl();
+   await noSingle('disabling Ctrl must also remove the blank-space handler',ctrlEnd);
    await page.locator('#mock-posts').evaluate(el=>el.remove());
    assert.deepEqual(await worker.evaluate(()=>chrome.scripting.getRegisteredContentScripts()),[]);
 

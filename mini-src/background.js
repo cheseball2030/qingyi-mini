@@ -1,7 +1,42 @@
 'use strict';
 importScripts('common.js');
 
+const web=['https://*/*','http://*/*'];
+const shortcuts=['float','dot','ctrl'];
+let syncing=Promise.resolve();
+// Missing settings default to on. Preserve deliberate opt-outs and keep the
+// per-site auto-translation registrations entirely separate.
+function syncShortcuts(name,on){
+  async function sync(){
+    const [data,scripts,allowed]=await Promise.all([
+      chrome.storage.local.get(shortcuts.map(n=>n+'On')),
+      chrome.scripting.getRegisteredContentScripts(),
+      chrome.permissions.contains({origins:web})
+    ]);
+    const enabled=[], add=[], remove=[], changes={};
+    for(const n of shortcuts){
+      const flag=n+'On', id='qy-'+n;
+      const want=n===name && typeof on==='boolean'?on:data[flag]!==false;
+      if(want) enabled.push(n);
+      if(data[flag]!==want) changes[flag]=want;
+      const installed=scripts.some(script=>script.id===id);
+      if(allowed && want && !installed) add.push({id,matches:web,js:[n+'.js'],runAt:'document_idle'});
+      if((!want || !allowed) && installed) remove.push(id);
+    }
+    if(remove.length) await chrome.scripting.unregisterContentScripts({ids:remove});
+    if(add.length) await chrome.scripting.registerContentScripts(add);
+    if(Object.keys(changes).length) await chrome.storage.local.set(changes);
+    return {enabled,allowed};
+  }
+  syncing=syncing.then(sync,sync);
+  return syncing;
+}
+const refresh=()=>{syncShortcuts().catch(()=>{});};
+chrome.runtime.onStartup.addListener(refresh);
+chrome.permissions.onAdded.addListener(refresh);
+chrome.permissions.onRemoved.addListener(refresh);
 chrome.runtime.onInstalled.addListener(() => {
+  refresh();
   chrome.contextMenus.removeAll(() => chrome.contextMenus.create({
     id: 'selection', title: '用青译翻译选中文字', contexts: ['selection'],
     documentUrlPatterns:['https://*/*','http://*/*']
@@ -21,6 +56,10 @@ chrome.commands.onCommand.addListener((name,tab)=>{
 
 chrome.runtime.onMessage.addListener((req, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return;
+  if(sender.url===chrome.runtime.getURL('popup.html') && req?.qy==='shortcuts'){
+    syncShortcuts(req.name,req.on).then(respond,()=>respond(null));
+    return true;
+  }
   // Only the packaged settings panel can save or erase a key. No message
   // handler returns the key itself, including to the popup.
   if (sender.url===chrome.runtime.getURL('popup.html') && req?.qy==='key') {

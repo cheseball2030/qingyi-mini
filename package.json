@@ -1,6 +1,6 @@
 {
   "name": "qingyi-mini",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "private": true,
   "description": "青译 Mini · 使用 DeepSeek 的按需网页翻译扩展",
   "scripts": {

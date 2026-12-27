@@ -45,6 +45,7 @@ fieldset{margin:15px 4px 9px;padding:0;min-width:0;border:0}
 .tile{justify-content:center;width:30px;height:30px;flex:none;color:var(--green);background:#e4f1d6;border-radius:11px}
 .tile svg{width:18px}
 #restore{font-size:12px;background:#ddf3c5;color:#225934;border-radius:9px;padding:4px 9px}
+#grant{width:100%;background:var(--action);border-radius:10px;padding:6px;font-size:12px;font-weight:600;margin:1px 0 4px}
 small{font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row input{margin-left:auto;appearance:none;width:38px;flex:none;border-radius:99px;background:#ccd8c7;padding:3px}
 .row input:before{display:block;content:"";width:16px;height:16px;background:white;box-shadow:0 1px 4px #16332b33;border-radius:50%}

@@ -65,8 +65,9 @@
     globalThis.QYFloat?.(true);
   }
   globalThis.QYOne=async el=>{
+    if(QYPage.blank(el)) return globalThis.QYToggle();
     apply(await read());
-    if(engine) return notify('已开启整页翻译。按 Alt + Q 还原后可单独翻译段落。');
+    if(engine) return notify('整页翻译中。在空白处轻按 Ctrl 或按 Alt + Q 还原。');
     if(!manual){
       if(!await chrome.runtime.sendMessage({qy:'hasKey'})) return notify('请先点击青译图标，填写 DeepSeek API Key。');
       if(engine || !globalThis.QYCtrl) return;

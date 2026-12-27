@@ -16,10 +16,10 @@
     if(!e.isTrusted || down===undefined) return;
     const time=e.timeStamp-down;
     cancel();
-    if(e.key!=='Control'||time>450||document.hidden||e.target.closest?.(blocked)) return;
+    if(e.key!=='Control'||time>450||document.hidden||e.altKey||e.shiftKey||e.metaKey||e.ctrlKey||e.target.closest?.(blocked)) return;
     // Query the hovered element on demand, without following mouse movement.
     const el=Array.from(document.querySelectorAll(':hover')).at(-1);
-    if(!el || el.closest(blocked) || el.closest('[data-qy-ui]:not([data-qy-paragraph])')) return;
+    if(!el || el.closest(blocked+',a[href],button,[role="button"],[role="link"]:not(:has([data-testid="tweetText"])),[data-qy-ui]:not([data-qy-paragraph])')) return;
     try{
       if(!globalThis.QYOne) await chrome.runtime.sendMessage({qy:'load-one'});
       if(!listeners.signal.aborted && el.isConnected && !document.hidden) await globalThis.QYOne?.(el);

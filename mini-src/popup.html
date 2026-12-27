@@ -19,8 +19,8 @@
     <h2>使用说明</h2>
     <p>保留「自动识别」时，DeepSeek 会逐段识别外语。原文不限于下拉列表里的语种。切换语言或模型后，再点一次翻译。</p>
     <p>整页翻译随滚动继续，切到后台会暂停新请求。切换阅读顺序和样式会沿用已有译文。</p>
-    <p>三个快捷入口可分别开启，首次需要普通网站权限。悬浮钮拖到左右边缘可吸附，靠近展开，拖回页面可解除。点击翻译或还原，右键在本站隐藏。</p>
-    <p>划词后悬停绿点 0.3 秒或点击它，按 Esc 关闭结果。也可以用右键菜单翻译选区。鼠标停在正文上轻按 Ctrl，翻译或收起该段。</p>
+    <p>三个快捷入口默认开启，首次需授权访问普通网页，可分别关闭。悬浮钮拖到左右边缘可吸附，靠近展开，点击翻译或还原，右键在本站隐藏。</p>
+    <p>划词后悬停绿点 0.3 秒或点击它，按 Esc 关闭结果。鼠标停在正文上轻按 Ctrl 翻译该段，在页面空白处轻按 Ctrl 翻译整页。再按一次还原。</p>
     <p>开启本站自动翻译后，再次访问会产生 API 费用。请勿在敏感页面使用。</p>
     <button id="back" class="primary">返回</button>
   </section>
@@ -72,6 +72,7 @@
           <button data-style="plain">纯文本</button>
         </div>
       </div>
+      <button id="grant" hidden>允许访问网页，启用已选快捷入口</button>
       <div class="row">
         <label for="floating"><span class="tile"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 10V8h8v2m-4-2v8m-2 0h4"/></svg></span>
           <strong>悬浮按钮</strong><small id="drag">贴边收起，靠近展开</small></label>
@@ -85,7 +86,7 @@
       </label>
       <label class="row">
         <span class="tile"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 10h13M4 14h9M4 18h6m5-1 2.5-2.5L20 17"/></svg></span>
-        <strong>单段翻译</strong><small>轻按 Ctrl</small>
+        <strong>Ctrl 翻译</strong><small>正文译一段，空白译整页</small>
         <input type="checkbox" role="switch" id="ctrl">
       </label>
       <label class="row">
